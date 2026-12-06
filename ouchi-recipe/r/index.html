@@ -16,10 +16,18 @@ body{margin:0;background:#F5F7F2;color:#26302A;font-family:"Hiragino Sans","Yu G
 main{max-width:640px;margin:0 auto;padding:20px 16px 56px}
 .open{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-height:60px;background:#5A8263;color:#FFFFFF;text-decoration:none;font-size:19px;font-weight:700;border-radius:14px;padding:12px 16px;box-shadow:0 2px 6px rgba(40,70,45,.25)}
 .open:active{background:#2F4D36}
-.noapp{background:#E2EDE1;color:#3E5C45;border-radius:12px;padding:12px 14px;margin:12px 0 0;font-size:14px}
-.noapp p{margin:0 0 8px}
+.linenote{background:#FFF4D6;border:2px solid #E8C35A;color:#5A4410;border-radius:12px;padding:12px 14px;margin:0 0 16px;font-size:16px;font-weight:700}
+.box{border-radius:14px;padding:14px 14px 12px;margin:16px 0 0;font-size:15px}
+.box h2{border:none;margin:0 0 10px;padding:0;font-size:18px}
+.box p{margin:8px 0 0}
+.box.users{background:#E2EDE1;border:2px solid #5A8263;color:#26302A}
+.box.users h2{color:#2F4D36}
+.box.new{background:#FFFFFF;border:2px solid #C9D3C6;color:#3E5C45}
+.box.new h2{color:#3E5C45}
+.hint{color:#3E5C45;font-size:14px}
+.hint.warn{color:#8A4B12;font-weight:700}
 .store{display:inline-block;background:#26302A;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:700;font-size:15px}
-.photo{display:block;width:100%;height:auto;border-radius:12px;margin:20px 0 0;background:#E1E6DE}
+.photo{display:block;width:100%;height:auto;border-radius:12px;margin:0;background:#E1E6DE}
 h1{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:26px;letter-spacing:.04em;margin:16px 0 0;line-height:1.4}
 .meta{color:#66706A;font-size:14px;margin:4px 0 0}
 h2{font-size:17px;color:#3E5C45;border-bottom:2px solid #E1E6DE;padding-bottom:4px;margin:28px 0 8px}
@@ -41,23 +49,30 @@ ul.links a{color:#5A8263;word-break:break-all}
 </head>
 <body>
 <main>
-<a class="open" id="open-top" href="#">おうちレシピ帳に入れる</a>
-<div class="noapp">
-<p>アプリをお持ちでない方</p>
-<p id="store-box"><a class="store" id="store" href="https://apps.apple.com/jp/app/id6837990800" rel="noopener">App Store で入手</a></p>
-<p id="android-note" hidden>Android 版はまだありません</p>
-<p>アプリを入れたら、もう一度このページを開いて『おうちレシピ帳に入れる』を押してください</p>
-</div>
+<p class="linenote" id="line-note" hidden>右上の『…』から『ブラウザで開く』を選ぶと、アプリに入れられます</p>
 <p class="loading" id="loading">レシピを読み込んでいます…</p>
 <div class="msg" id="error" hidden></div>
 <article id="recipe" hidden>
 <img class="photo" id="photo" alt="" hidden>
 <h1 id="name"></h1>
 <p class="meta" id="meta"></p>
+<section class="box users">
+<h2>おうちレシピ帳をお使いの方</h2>
+<a class="open" id="open-top" href="#">おうちレシピ帳に入れる</a>
+<p class="hint">押したあと『開きますか？』と出たら『開く』を押してください</p>
+<p class="hint warn" id="hint-top" hidden>開かないときは、アプリを入れてからもう一度このリンクをタップしてください</p>
+</section>
+<section class="box new">
+<h2>まだお使いでない方</h2>
+<p id="store-box"><a class="store" id="store" href="https://apps.apple.com/jp/app/id6837990800" rel="noopener">App Store で入手</a></p>
+<p id="android-note" hidden>Android 版はまだありません</p>
+<p id="store-after">入れたら、もう一度このリンクをタップしてください</p>
+</section>
 <section id="ing-sec" hidden><h2>食材</h2><ul class="ing" id="ingredients"></ul></section>
 <section id="step-sec" hidden><h2>作り方</h2><ol class="steps" id="steps"></ol></section>
 <section id="link-sec" hidden><h2>参考リンク</h2><ul class="links" id="links"></ul></section>
-<div class="bottom"><a class="open" id="open-bottom" href="#">おうちレシピ帳に入れる</a></div>
+<div class="bottom"><a class="open" id="open-bottom" href="#">おうちレシピ帳に入れる</a>
+<p class="hint warn" id="hint-bottom" hidden>開かないときは、アプリを入れてからもう一度このリンクをタップしてください</p></div>
 </article>
 <p class="foot">おうちレシピ帳 ・ このページは送られてから7日で見られなくなります</p>
 </main>
@@ -126,11 +141,43 @@ ul.links a{color:#5A8263;word-break:break-all}
   if (/Android/i.test(navigator.userAgent)) {
     $('store-box').hidden = true;
     $('android-note').hidden = false;
+    $('store-after').hidden = true;
   }
+  // LINE の中のブラウザで開いてしまったとき（openExternalBrowser=1 が効かなかったとき。8.39 D）
+  if (/\bLine\//.test(navigator.userAgent)) $('line-note').hidden = false;
+
+  // ボタンを押して2秒たってもページが前にある（アプリが開かなかった）ときに案内を出す。
+  // 見えていて前にある間だけ数える（iPhone の「開きますか？」が出ている間は数えない。Q-72）
+  var watching = null;
+  function watchOpen(hint) {
+    if (watching) clearInterval(watching);
+    var shown = 0;
+    var last = Date.now();
+    watching = setInterval(function () {
+      var now = Date.now();
+      var front = document.visibilityState === 'visible' &&
+        (typeof document.hasFocus !== 'function' || document.hasFocus());
+      if (front) shown += now - last;
+      last = now;
+      if (shown >= 2000) {
+        clearInterval(watching);
+        watching = null;
+        hint.hidden = false;
+      }
+    }, 200);
+  }
+  document.addEventListener('visibilitychange', function () {
+    // アプリが開いてページが隠れたら数えるのをやめる
+    if (document.visibilityState === 'hidden' && watching) {
+      clearInterval(watching);
+      watching = null;
+    }
+  });
+  $('open-top').addEventListener('click', function () { watchOpen($('hint-top')); });
+  $('open-bottom').addEventListener('click', function () { watchOpen($('hint-bottom')); });
 
   var id = (location.hash || '').replace(/^#/, '');
   if (!/^[A-Za-z0-9]{22}$/.test(id)) {
-    $('open-top').hidden = true;
     showError(MSG_EXPIRED);
     return;
   }
