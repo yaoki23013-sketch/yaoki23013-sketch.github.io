@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://firestore.googleapis.com; img-src data:; base-uri 'none'; form-action 'none'">
+<title>おうちレシピ帳のレシピ</title>
+<meta property="og:title" content="おうちレシピ帳のレシピ">
+<meta property="og:description" content="写真付きのレシピが届きました。タップすると見られて、おうちレシピ帳に入れられます。">
+<meta property="og:type" content="website">
+<style>
+[hidden]{display:none!important}
+body{margin:0;background:#F5F7F2;color:#26302A;font-family:"Hiragino Sans","Yu Gothic",sans-serif;line-height:1.8;-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:0 auto;padding:20px 16px 56px}
+.open{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-height:60px;background:#5A8263;color:#FFFFFF;text-decoration:none;font-size:19px;font-weight:700;border-radius:14px;padding:12px 16px;box-shadow:0 2px 6px rgba(40,70,45,.25)}
+.open:active{background:#2F4D36}
+.noapp{background:#E2EDE1;color:#3E5C45;border-radius:12px;padding:12px 14px;margin:12px 0 0;font-size:14px}
+.noapp p{margin:0 0 8px}
+.store{display:inline-block;background:#26302A;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:700;font-size:15px}
+.photo{display:block;width:100%;height:auto;border-radius:12px;margin:20px 0 0;background:#E1E6DE}
+h1{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:26px;letter-spacing:.04em;margin:16px 0 0;line-height:1.4}
+.meta{color:#66706A;font-size:14px;margin:4px 0 0}
+h2{font-size:17px;color:#3E5C45;border-bottom:2px solid #E1E6DE;padding-bottom:4px;margin:28px 0 8px}
+ul.ing{list-style:none;margin:0;padding:0}
+ul.ing li{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #E1E6DE;padding:8px 2px;font-size:16px}
+ul.ing li.head{display:block;font-weight:700;border-bottom:none;padding:14px 2px 2px;color:#3E5C45}
+.note{display:block;color:#66706A;font-size:13px}
+.amount{white-space:nowrap;color:#26302A}
+ol.steps{margin:0;padding:0 0 0 1.4em}
+ol.steps li{margin:0 0 16px;font-size:16px;white-space:pre-wrap}
+ol.steps img{display:block;width:100%;max-width:400px;height:auto;border-radius:10px;margin:8px 0 0}
+ul.links{margin:0;padding:0 0 0 1.2em}
+ul.links a{color:#5A8263;word-break:break-all}
+.bottom{margin-top:36px}
+.msg{background:#FFFFFF;border:1px solid #E1E6DE;border-radius:12px;padding:20px 16px;margin:24px 0 0;font-size:16px}
+.loading{color:#66706A;text-align:center;margin:40px 0}
+.foot{color:#66706A;font-size:12px;text-align:center;margin-top:40px}
+</style>
+</head>
+<body>
+<main>
+<a class="open" id="open-top" href="#">おうちレシピ帳に入れる</a>
+<div class="noapp">
+<p>アプリをお持ちでない方</p>
+<p id="store-box"><a class="store" id="store" href="https://apps.apple.com/jp/app/id6837990800" rel="noopener">App Store で入手</a></p>
+<p id="android-note" hidden>Android 版はまだありません</p>
+<p>アプリを入れたら、もう一度このページを開いて『おうちレシピ帳に入れる』を押してください</p>
+</div>
+<p class="loading" id="loading">レシピを読み込んでいます…</p>
+<div class="msg" id="error" hidden></div>
+<article id="recipe" hidden>
+<img class="photo" id="photo" alt="" hidden>
+<h1 id="name"></h1>
+<p class="meta" id="meta"></p>
+<section id="ing-sec" hidden><h2>食材</h2><ul class="ing" id="ingredients"></ul></section>
+<section id="step-sec" hidden><h2>作り方</h2><ol class="steps" id="steps"></ol></section>
+<section id="link-sec" hidden><h2>参考リンク</h2><ul class="links" id="links"></ul></section>
+<div class="bottom"><a class="open" id="open-bottom" href="#">おうちレシピ帳に入れる</a></div>
+</article>
+<p class="foot">おうちレシピ帳 ・ このページは送られてから7日で見られなくなります</p>
+</main>
+<script>
+(function () {
+  'use strict';
+  // Cloud Firestore（無料プラン）の REST を読む（SPEC 8.37）。Web の API キーは公開してよいもの（読み書きはルールで決まる）
+  var BASE = 'https://firestore.googleapis.com/v1/projects/ouchi-recipe-985ed/databases/(default)/documents/shares/';
+  var KEY = 'AIzaSyAtMZsZrCynkPVVLaSPLeHy1HvP3IXK1HQ';
+  var MSG_EXPIRED = 'このレシピの受け取り期限（7日）が過ぎました。送った人にもう一度送ってもらってください';
+  var MSG_OFFLINE = '読み込めませんでした。電波のよい所でもう一度開いてください';
+  var MSG_BROKEN = 'このレシピは読み込めませんでした';
+  var MSG_QUOTA = '今日は受け取れる数がいっぱいです。明日もう一度開いてください';
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = String(text);
+    return e;
+  }
+  function str(v) { return typeof v === 'string' ? v : ''; }
+  function docUrl(path) { return BASE + path + '?key=' + KEY; }
+  // 答えを { status, data } に（ない・期限切れはルールで 403 になる）
+  function getDoc(path) {
+    return fetch(docUrl(path), { cache: 'no-store' }).then(function (res) {
+      if (res.ok) {
+        return res.json().then(
+          function (j) { return { status: 'ok', data: j }; },
+          function () { return { status: 'broken' }; }
+        );
+      }
+      return res.text().then(function (t) {
+        if (res.status === 429 || t.indexOf('RESOURCE_EXHAUSTED') >= 0) return { status: 'quota' };
+        if (res.status === 404 || res.status === 403) return { status: 'gone' };
+        return { status: 'offline' };
+      }, function () { return { status: 'offline' }; });
+    }, function () { return { status: 'offline' }; });
+  }
+  function field(doc, name, type) {
+    var f = doc && doc.fields && doc.fields[name];
+    return f && typeof f[type] === 'string' ? f[type] : null;
+  }
+  // p3.jpg の写真を読んで img に入れる（読めなければ隠す）
+  function loadPhoto(img, name) {
+    var n = /^p([0-9]|[12][0-9]|30)\.jpg$/.exec(name)[1];
+    img.hidden = true;
+    getDoc(id + '/photos/' + n).then(function (r) {
+      var b = r.status === 'ok' ? field(r.data, 'jpeg', 'bytesValue') : null;
+      if (!b || !/^[A-Za-z0-9+/=_-]+$/.test(b)) return;
+      img.src = 'data:image/jpeg;base64,' + b.replace(/-/g, '+').replace(/_/g, '/');
+      img.hidden = false;
+    });
+  }
+  function photoName(v) {
+    return typeof v === 'string' && /^p([0-9]|[12][0-9]|30)\.jpg$/.test(v) ? v : null;
+  }
+  function showError(text) {
+    $('loading').hidden = true;
+    $('recipe').hidden = true;
+    var e = $('error');
+    e.textContent = text;
+    e.hidden = false;
+  }
+
+  if (/Android/i.test(navigator.userAgent)) {
+    $('store-box').hidden = true;
+    $('android-note').hidden = false;
+  }
+
+  var id = (location.hash || '').replace(/^#/, '');
+  if (!/^[A-Za-z0-9]{22}$/.test(id)) {
+    $('open-top').hidden = true;
+    showError(MSG_EXPIRED);
+    return;
+  }
+  $('open-top').href = 'ouchirecipe://r/' + id;
+  $('open-bottom').href = 'ouchirecipe://r/' + id;
+
+  getDoc(id)
+    .then(function (r) {
+      if (r.status === 'gone') return showError(MSG_EXPIRED);
+      if (r.status === 'quota') return showError(MSG_QUOTA);
+      if (r.status === 'offline') return showError(MSG_OFFLINE);
+      if (r.status !== 'ok') return showError(MSG_BROKEN);
+      var d;
+      try {
+        d = JSON.parse(field(r.data, 'recipe', 'stringValue') || '');
+      } catch (e) {
+        return showError(MSG_BROKEN);
+      }
+      if (!d || d.format !== 'ouchi-recipe-share' || !d.recipe || typeof d.recipe !== 'object') {
+        return showError(MSG_BROKEN);
+      }
+      var exp = Date.parse(str(d.expiresAt));
+      if (isNaN(exp) || Date.now() >= exp) return showError(MSG_EXPIRED);
+      render(d.recipe);
+    });
+
+  function render(rc) {
+    var name = str(rc.name);
+    if (!name) return showError(MSG_BROKEN);
+    document.title = name + '｜おうちレシピ帳のレシピ';
+    $('name').textContent = name;
+
+    var p0 = photoName(rc.photo);
+    if (p0) {
+      var img = $('photo');
+      img.alt = name;
+      img.onerror = function () { img.hidden = true; };
+      loadPhoto(img, p0);
+    }
+
+    var meta = [];
+    if (str(rc.genre)) meta.push(str(rc.genre));
+    if (typeof rc.servings === 'number') meta.push(rc.servings + (str(rc.servingsUnit) || '人分'));
+    $('meta').textContent = meta.join('・');
+
+    var ings = Array.isArray(rc.ingredients) ? rc.ingredients : [];
+    var ul = $('ingredients');
+    ings.forEach(function (i) {
+      if (!i || typeof i !== 'object') return;
+      if (i.heading === true) {
+        ul.appendChild(el('li', 'head', str(i.name)));
+        return;
+      }
+      var li = el('li');
+      var left = el('span', null, str(i.name));
+      if (str(i.note)) left.appendChild(el('span', 'note', '※' + str(i.note)));
+      li.appendChild(left);
+      li.appendChild(el('span', 'amount', str(i.amount)));
+      ul.appendChild(li);
+    });
+    $('ing-sec').hidden = ul.childNodes.length === 0;
+
+    var steps = Array.isArray(rc.steps) ? rc.steps : [];
+    var ol = $('steps');
+    steps.forEach(function (s) {
+      if (!s || typeof s !== 'object') return;
+      var li = el('li', null, str(s.text));
+      var pn = photoName(s.photo);
+      if (pn) {
+        var im = el('img');
+        im.alt = '';
+        im.onerror = function () { im.hidden = true; };
+        li.appendChild(im);
+        loadPhoto(im, pn);
+      }
+      ol.appendChild(li);
+    });
+    $('step-sec').hidden = ol.childNodes.length === 0;
+
+    var links = Array.isArray(rc.links) ? rc.links : [];
+    var lu = $('links');
+    links.forEach(function (l) {
+      if (!l || typeof l !== 'object') return;
+      var url = str(l.url);
+      if (!/^https?:\/\//i.test(url)) return;
+      var a = el('a', null, str(l.title) || url);
+      a.href = url;
+      a.rel = 'noopener nofollow';
+      a.target = '_blank';
+      var li = el('li');
+      li.appendChild(a);
+      lu.appendChild(li);
+    });
+    $('link-sec').hidden = lu.childNodes.length === 0;
+
+    $('loading').hidden = true;
+    $('recipe').hidden = false;
+  }
+})();
+</script>
+</body>
+</html>
