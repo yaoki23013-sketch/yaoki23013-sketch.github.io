@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://firestore.googleapis.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.gstatic.com/firebasejs/ https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'unsafe-inline'; connect-src https://firestore.googleapis.com https://firebaseappcheck.googleapis.com https://content-firebaseappcheck.googleapis.com https://www.google.com/recaptcha/; frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; img-src data: https://www.gstatic.com/recaptcha/; base-uri 'none'; form-action 'none'">
 <title>おうちレシピ帳のレシピ</title>
 <meta property="og:title" content="おうちレシピ帳のレシピ">
 <meta property="og:description" content="写真付きのレシピが届きました。タップすると見られて、おうちレシピ帳に入れられます。">
@@ -45,12 +45,26 @@ ul.links a{color:#5A8263;word-break:break-all}
 .msg{background:#FFFFFF;border:1px solid #E1E6DE;border-radius:12px;padding:20px 16px;margin:24px 0 0;font-size:16px}
 .loading{color:#66706A;text-align:center;margin:40px 0}
 .foot{color:#66706A;font-size:12px;text-align:center;margin-top:40px}
+.pass{background:#FFFFFF;border:2px solid #5A8263;border-radius:14px;padding:18px 16px;margin:24px 0 0;text-align:center}
+.pass h2{border:none;margin:0;padding:0;font-size:19px;color:#2F4D36}
+.pass input{display:block;box-sizing:border-box;width:200px;margin:14px auto 0;font-size:34px;font-weight:700;letter-spacing:.5em;text-indent:.5em;text-align:center;border:2px solid #C9D3C6;border-radius:12px;padding:8px 0;background:#F5F7F2;color:#26302A}
+.pass input:focus{outline:none;border-color:#5A8263}
+.pass button{display:block;width:100%;min-height:54px;margin:14px 0 0;background:#5A8263;color:#FFFFFF;border:none;border-radius:14px;font-size:18px;font-weight:700}
+.pass button:disabled{background:#A9B8AC}
+.pass .err{color:#8A4B12;font-weight:700;font-size:15px;margin:10px 0 0}
 </style>
 </head>
 <body>
 <main>
 <p class="linenote" id="line-note" hidden>右上の『…』から『ブラウザで開く』を選ぶと、アプリに入れられます</p>
 <p class="loading" id="loading">レシピを読み込んでいます…</p>
+<form class="pass" id="pass" hidden>
+<h2>合言葉を入れてください（4桁）</h2>
+<p class="hint">送った人から聞いた4桁の数字です</p>
+<input id="pass-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="合言葉（4桁の数字）">
+<p class="err" id="pass-error" hidden></p>
+<button type="submit" id="pass-go" disabled>見る</button>
+</form>
 <div class="msg" id="error" hidden></div>
 <article id="recipe" hidden>
 <img class="photo" id="photo" alt="" hidden>
@@ -76,12 +90,25 @@ ul.links a{color:#5A8263;word-break:break-all}
 </article>
 <p class="foot">おうちレシピ帳 ・ このページは送られてから7日で見られなくなります</p>
 </main>
-<script>
+<script type="module">
 (function () {
   'use strict';
   // Cloud Firestore（無料プラン）の REST を読む（SPEC 8.37）。Web の API キーは公開してよいもの（読み書きはルールで決まる）
   var BASE = 'https://firestore.googleapis.com/v1/projects/ouchi-recipe-985ed/databases/(default)/documents/shares/';
   var KEY = 'AIzaSyAtMZsZrCynkPVVLaSPLeHy1HvP3IXK1HQ';
+  // App Check（SPEC 8.40 A）。Firebase の JS SDK（app と app-check だけ、版を固定）と reCAPTCHA Enterprise。
+  // SITE_KEY が空のあいだは App Check を使わない（Firestore に適用する前だけ）
+  var SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
+  var SITE_KEY = '';
+  var FIREBASE = {
+    apiKey: KEY,
+    authDomain: 'ouchi-recipe-985ed.firebaseapp.com',
+    projectId: 'ouchi-recipe-985ed',
+    messagingSenderId: '891619663985',
+    appId: '1:891619663985:web:e91820fe28780c05d73bd0'
+  };
+  var MSG_UNVERIFIED = '確認できませんでした。時間をおいてもう一度お試しください';
+  var MSG_WRONG = '合言葉が違うか、受け取り期限（7日）が過ぎています';
   var MSG_EXPIRED = 'このレシピの受け取り期限（7日）が過ぎました。送った人にもう一度送ってもらってください';
   var MSG_OFFLINE = '読み込めませんでした。電波のよい所でもう一度開いてください';
   var MSG_BROKEN = 'このレシピは読み込めませんでした';
@@ -96,9 +123,66 @@ ul.links a{color:#5A8263;word-break:break-all}
   }
   function str(v) { return typeof v === 'string' ? v : ''; }
   function docUrl(path) { return BASE + path + '?key=' + KEY; }
+
+  // App Check のトークン（取れなければ null）
+  var appCheck = null;
+  function appCheckToken() {
+    if (!SITE_KEY) return Promise.resolve('');
+    if (!appCheck) {
+      appCheck = Promise.all([
+        import(SDK + 'firebase-app.js'),
+        import(SDK + 'firebase-app-check.js')
+      ]).then(function (m) {
+        var app = m[0].initializeApp(FIREBASE);
+        return {
+          m: m[1],
+          ac: m[1].initializeAppCheck(app, {
+            provider: new m[1].ReCaptchaEnterpriseProvider(SITE_KEY),
+            isTokenAutoRefreshEnabled: true
+          })
+        };
+      });
+      appCheck.catch(function () { appCheck = null; });
+    }
+    return appCheck.then(function (a) {
+      return a.m.getToken(a.ac, false);
+    }).then(function (r) {
+      return r && r.token ? r.token : null;
+    }, function () { return null; });
+  }
+
+  // 合言葉付きのときの置き場の ID（SPEC 8.40 B、Q-75。アプリの shareStoreIdOf と同じ）:
+  // SHA-256("ouchi-recipe:" + リンクのID + ":" + 合言葉) を 62 文字（A〜Z・a〜z・0〜9）で表し、43桁に前を A で埋めて先頭22文字
+  // storeIdOf-begin
+  var B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  function storeIdOf(linkId, code) {
+    var bytes = new TextEncoder().encode('ouchi-recipe:' + linkId + ':' + code);
+    return crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+      var b = new Uint8Array(buf);
+      var n = BigInt(0);
+      for (var i = 0; i < b.length; i++) n = (n << BigInt(8)) | BigInt(b[i]);
+      var s = '';
+      var base = BigInt(62);
+      while (n > BigInt(0)) {
+        s = B62.charAt(Number(n % base)) + s;
+        n = n / base;
+      }
+      while (s.length < 43) s = 'A' + s;
+      return s.slice(0, 22);
+    });
+  }
+  // storeIdOf-end
+
   // 答えを { status, data } に（ない・期限切れはルールで 403 になる）
   function getDoc(path) {
-    return fetch(docUrl(path), { cache: 'no-store' }).then(function (res) {
+    return appCheckToken().then(function (token) {
+      if (token === null) return { status: 'unverified' };
+      var headers = token ? { 'X-Firebase-AppCheck': token } : {};
+      return fetchDoc(path, headers);
+    });
+  }
+  function fetchDoc(path, headers) {
+    return fetch(docUrl(path), { cache: 'no-store', headers: headers }).then(function (res) {
       if (res.ok) {
         return res.json().then(
           function (j) { return { status: 'ok', data: j }; },
@@ -107,6 +191,8 @@ ul.links a{color:#5A8263;word-break:break-all}
       }
       return res.text().then(function (t) {
         if (res.status === 429 || t.indexOf('RESOURCE_EXHAUSTED') >= 0) return { status: 'quota' };
+        // App Check のトークンが断られた（SPEC 8.40 A）
+        if ((res.status === 401 || res.status === 403) && /app check/i.test(t)) return { status: 'unverified' };
         if (res.status === 404 || res.status === 403) return { status: 'gone' };
         return { status: 'offline' };
       }, function () { return { status: 'offline' }; });
@@ -120,7 +206,7 @@ ul.links a{color:#5A8263;word-break:break-all}
   function loadPhoto(img, name) {
     var n = /^p([0-9]|[12][0-9]|30)\.jpg$/.exec(name)[1];
     img.hidden = true;
-    getDoc(id + '/photos/' + n).then(function (r) {
+    getDoc(storeId + '/photos/' + n).then(function (r) {
       var b = r.status === 'ok' ? field(r.data, 'jpeg', 'bytesValue') : null;
       if (!b || !/^[A-Za-z0-9+/=_-]+$/.test(b)) return;
       img.src = 'data:image/jpeg;base64,' + b.replace(/-/g, '+').replace(/_/g, '/');
@@ -176,16 +262,96 @@ ul.links a{color:#5A8263;word-break:break-all}
   $('open-top').addEventListener('click', function () { watchOpen($('hint-top')); });
   $('open-bottom').addEventListener('click', function () { watchOpen($('hint-bottom')); });
 
-  var id = (location.hash || '').replace(/^#/, '');
-  if (!/^[A-Za-z0-9]{22}$/.test(id)) {
+  // #<ID>、合言葉付きは #<ID>-k（SPEC 8.40 B）
+  var hash = /^#?([A-Za-z0-9]{22})(-k)?$/.exec(location.hash || '');
+  if (!hash) {
     showError(MSG_EXPIRED);
     return;
   }
-  $('open-top').href = 'ouchirecipe://r/' + id;
-  $('open-bottom').href = 'ouchirecipe://r/' + id;
+  var id = hash[1];
+  var keyed = !!hash[2];
+  var storeId = id;
+  $('open-top').href = 'ouchirecipe://r/' + id + (keyed ? '-k' : '');
+  $('open-bottom').href = 'ouchirecipe://r/' + id + (keyed ? '-k' : '');
 
-  getDoc(id)
+  if (keyed) askPass(); else load(null);
+
+  // 合言葉を聞く。5回続けて違ったら30秒待たせる（開き直せば消える。Q-74）
+  function askPass() {
+    var fails = 0;
+    var waitLeft = 0;
+    var input = $('pass-input');
+    var go = $('pass-go');
+    var err = $('pass-error');
+    $('loading').hidden = true;
+    $('pass').hidden = false;
+    function update() {
+      input.value = input.value.replace(/[^0-9]/g, '').slice(0, 4);
+      go.disabled = waitLeft > 0 || input.value.length !== 4;
+    }
+    function say(text) {
+      err.textContent = text;
+      err.hidden = !text;
+    }
+    input.addEventListener('input', update);
+    $('pass').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      update();
+      if (go.disabled) return;
+      go.disabled = true;
+      input.disabled = true;
+      say('');
+      // crypto.subtle がない古いブラウザでも止まらないように Promise の中で
+      Promise.resolve().then(function () { return storeIdOf(id, input.value); }).then(function (sid) {
+        storeId = sid;
+        return load(function (status) {
+          // 見つからない：合言葉が違うか、期限切れ。もう一度聞く
+          if (status !== 'gone') return false;
+          fails++;
+          input.disabled = false;
+          input.value = '';
+          if (fails >= 5) {
+            fails = 0;
+            waitLeft = 30;
+            input.disabled = true;
+            var t = setInterval(function () {
+              waitLeft--;
+              if (waitLeft <= 0) {
+                clearInterval(t);
+                input.disabled = false;
+                say(MSG_WRONG);
+              } else {
+                say('続けて5回違ったので、あと' + waitLeft + '秒待ってください');
+              }
+              update();
+            }, 1000);
+            say('続けて5回違ったので、あと' + waitLeft + '秒待ってください');
+          } else {
+            say(MSG_WRONG);
+          }
+          update();
+          return true;
+        });
+      }, function () {
+        input.disabled = false;
+        say(MSG_BROKEN);
+        update();
+      });
+    });
+    update();
+  }
+
+  // 読み込んで出す。onGone が true を返したら、その答えはそちらで扱う
+  function load(onGone) {
+    if (keyed) {
+      $('loading').hidden = false;
+    }
+    return getDoc(storeId)
     .then(function (r) {
+      $('loading').hidden = true;
+      if (onGone && onGone(r.status)) return;
+      $('pass').hidden = true;
+      if (r.status === 'unverified') return showError(MSG_UNVERIFIED);
       if (r.status === 'gone') return showError(MSG_EXPIRED);
       if (r.status === 'quota') return showError(MSG_QUOTA);
       if (r.status === 'offline') return showError(MSG_OFFLINE);
@@ -203,6 +369,7 @@ ul.links a{color:#5A8263;word-break:break-all}
       if (isNaN(exp) || Date.now() >= exp) return showError(MSG_EXPIRED);
       render(d.recipe);
     });
+  }
 
   function render(rc) {
     var name = str(rc.name);
