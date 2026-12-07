@@ -76,7 +76,7 @@ ul.links a{color:#5A8263;word-break:break-all}
 <p class="hint">押したあと『開きますか？』と出たら『開く』を押してください</p>
 <p class="hint warn" id="hint-top" hidden>開かないときは、アプリを入れてからもう一度このリンクをタップしてください</p>
 </section>
-<section class="box new">
+<section class="box new" id="new-box">
 <h2>まだお使いでない方</h2>
 <p id="store-box"><a class="store" id="store" href="https://apps.apple.com/jp/app/id6837990800" rel="noopener">App Store で入手</a></p>
 <p id="android-note" hidden>Android 版はまだありません</p>
@@ -219,6 +219,7 @@ ul.links a{color:#5A8263;word-break:break-all}
   function showError(text) {
     $('loading').hidden = true;
     $('recipe').hidden = true;
+    $('new-box').hidden = true;
     var e = $('error');
     e.textContent = text;
     e.hidden = false;
@@ -271,8 +272,12 @@ ul.links a{color:#5A8263;word-break:break-all}
   var id = hash[1];
   var keyed = !!hash[2];
   var storeId = id;
-  $('open-top').href = 'ouchirecipe://r/' + id + (keyed ? '-k' : '');
-  $('open-bottom').href = 'ouchirecipe://r/' + id + (keyed ? '-k' : '');
+  // 「おうちレシピ帳に入れる」の行き先（SPEC 8.42、D-97）。レシピが読めたあとにだけ付ける。
+  // 合言葉付きは、合言葉から作った置き場の ID をそのまま渡す（-k なし）。合言葉そのものは URL に入れない
+  function setOpen(sid) {
+    $('open-top').href = 'ouchirecipe://r/' + sid;
+    $('open-bottom').href = 'ouchirecipe://r/' + sid;
+  }
 
   if (keyed) askPass(); else load(null);
 
@@ -285,6 +290,8 @@ ul.links a{color:#5A8263;word-break:break-all}
     var err = $('pass-error');
     $('loading').hidden = true;
     $('pass').hidden = false;
+    // 合言葉の前は「おうちレシピ帳に入れる」を出さず、「まだお使いでない方」（App Store）だけ出す（SPEC 8.42）
+    $('pass').after($('new-box'));
     function update() {
       input.value = input.value.replace(/[^0-9]/g, '').slice(0, 4);
       go.disabled = waitLeft > 0 || input.value.length !== 4;
@@ -367,6 +374,9 @@ ul.links a{color:#5A8263;word-break:break-all}
       }
       var exp = Date.parse(str(d.expiresAt));
       if (isNaN(exp) || Date.now() >= exp) return showError(MSG_EXPIRED);
+      // 読めた置き場の ID を渡す。「まだお使いでない方」はレシピの中の元の場所に戻す
+      setOpen(storeId);
+      $('open-top').parentNode.after($('new-box'));
       render(d.recipe);
     });
   }
